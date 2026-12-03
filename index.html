@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#14302b"><meta name="apple-mobile-web-app-capable" content="yes">
+<title>Accounts Desk</title>
+<style>
+:root{--bg:#f2f4f1;--card:#fff;--ink:#14302b;--mut:#66766f;--line:#dde3de;--g:#1f7a5c;--a:#c98a1b;--r:#b3382c;--b:#2b5f8a}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+#app{max-width:480px;margin:0 auto;min-height:100vh;padding:0 14px 84px}
+header{display:flex;justify-content:space-between;align-items:center;padding:calc(env(safe-area-inset-top,0px) + 14px) 0 10px}
+h1{font-size:20px;margin:0}h2{font-size:16px;margin:18px 0 8px}small,.mut{color:var(--mut)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.kpi b{display:block;font-size:26px}
+.hero{background:var(--ink);color:#fff;border-radius:16px;padding:16px;margin-bottom:10px}.hero b{font-size:34px}
+input,select,textarea,button{font:inherit;width:100%;padding:11px;border-radius:9px;border:1px solid var(--line);background:#fff;color:var(--ink);margin:4px 0}
+button{background:var(--g);color:#fff;border:0;font-weight:600}button.sec{background:#e5ebe7;color:var(--ink)}button.red{background:var(--r)}button.sm{width:auto;padding:6px 10px;font-size:13px;margin:0}
+.row{display:flex;gap:8px;align-items:center;justify-content:space-between}
+.tag{display:inline-block;border-radius:20px;padding:2px 9px;font-size:12px;font-weight:600;color:#fff}
+.done{background:var(--g)}.pend{background:var(--a)}.ns{background:#7b8a84}.late{background:var(--r)}
+.bar{height:10px;border-radius:6px;background:#e5ebe7;overflow:hidden;display:flex}.bar i{display:block;height:100%}
+nav{position:fixed;bottom:0;left:0;right:0;background:var(--ink);display:flex;justify-content:center;padding-bottom:env(safe-area-inset-bottom,0px)}
+nav div{display:flex;max-width:480px;width:100%}nav a{flex:1;text-align:center;color:#a9bdb5;padding:13px 2px;font-size:13px;cursor:pointer}nav a.on{color:#fff;font-weight:700;box-shadow:inset 0 3px var(--a)}
+.cols{display:flex;align-items:flex-end;gap:8px;height:110px}.cols div{flex:1;text-align:center;font-size:11px}.cols span{display:flex;align-items:flex-end;justify-content:center;gap:2px;height:90px}.cols span i{width:9px;border-radius:3px 3px 0 0}
+table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:6px 4px;border-bottom:1px solid var(--line);text-align:left}th{color:var(--mut);font-weight:600}
+.up{color:var(--g)}.dn{color:var(--r)}
+#sheet{position:fixed;inset:0;background:#0007;display:none;align-items:flex-end;z-index:9}#sheet>div{background:#fff;width:100%;max-width:480px;margin:0 auto;border-radius:16px 16px 0 0;padding:16px;max-height:88vh;overflow:auto}
+.warn{background:#fff3d6;border:1px solid #ecd391;border-radius:10px;padding:8px 10px;font-size:13px;margin-bottom:10px}
+#toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#14302b;color:#fff;padding:10px 16px;border-radius:20px;font-size:14px;z-index:20;display:none;max-width:90%}
+</style></head><body>
+<div id="app"></div><div id="sheet" onclick="if(event.target===this)closeSheet()"><div id="sheetb"></div></div><div id="toast"></div>
+<script>
+/* ===== SETUP: paste your Firebase Realtime Database URL here so every phone shares data.
+   Example: "https://my-accounts-default-rtdb.firebaseio.com"   (leave "" for single-phone demo mode) ===== */
+const DB_URL="https://accounts-9fede-default-rtdb.firebaseio.com";
+/* ===== OWNER KEY: type a secret phrase here (20+ letters/numbers). If the manager ever forgets username AND password
+   AND has no recovery code, use this phrase on the login screen > "Forgot password" to set a new manager login.
+   Keep it private. Leave "" to turn this off. ===== */
+const OWNER_KEY="";
+
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const uid=()=>Math.random().toString(36).slice(2,9)+Date.now().toString(36).slice(-4);
+const pad=n=>String(n).padStart(2,"0");
+const dkey=d=>{d=new Date(d);return d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate())};
+const mkey=d=>dkey(d).slice(0,7);
+const mname=k=>new Date(k+"-01").toLocaleString("en",{month:"short",year:"2-digit"});
+const fmt=d=>d?new Date(d).toLocaleString("en",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}):"–";
+const tm=d=>d?new Date(d).toLocaleTimeString("en",{hour:"2-digit",minute:"2-digit"}):"–";
+const tolocal=d=>{d=new Date(d);return dkey(d)+"T"+pad(d.getHours())+":"+pad(d.getMinutes())};
+async function hash(s){const b=await crypto.subtle.digest("SHA-256",new TextEncoder().encode("acc:"+s));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("")}
+
+/* ---------- storage ---------- */
+let S={users:{},tasks:{},att:{},config:{workdays:[1,2,3,4,5,6],holidays:[]}};
+async function load(){
+  if(DB_URL){try{const r=await fetch(DB_URL+"/.json");const j=await r.json()||{};S={users:j.users||{},tasks:j.tasks||{},att:j.att||{},config:j.config||{workdays:[1,2,3,4,5,6],holidays:[]}};}catch(e){}}
+  else{try{const j=JSON.parse(localStorage.getItem("accdb"));if(j)S={config:{workdays:[1,2,3,4,5,6],holidays:[]},...j}}catch(e){}}
+}
+async function put(path,val){
+  const p=path.split("/");let o=S;for(let i=0;i<p.length-1;i++){o=o[p[i]]=o[p[i]]||{}}
+  if(val===null)delete o[p.at(-1)];else o[p.at(-1)]=val;
+  if(DB_URL){try{await fetch(DB_URL+"/"+path+".json",{method:val===null?"DELETE":"PUT",body:JSON.stringify(val)})}catch(e){toast("No internet – change not saved")}}
+  else localStorage.setItem("accdb",JSON.stringify(S));
+}
+
+async function ensureRecurring(){
+  const today=dkey(new Date());if(!isWorkday(today))return;
+  const templates=tasks().filter(t=>t.recurring&&t.active!==false&&t.isTemplate&&S.users[t.uid]);
+  for(const t of templates){
+    const exists=tasks().some(x=>x.templateId===t.id&&x.workDate===today);
+    if(!exists){const id="daily_"+t.id+"_"+today;let due="";if(t.dueTime){const d=new Date(today+"T"+t.dueTime+":00");if(!isNaN(d))due=d.toISOString()}
+    await put("tasks/"+id,{title:t.title,type:"daily",uid:t.uid,note:t.note||"",status:"notstarted",created:new Date().toISOString(),workDate:today,templateId:t.id,due,startAt:"",finishAt:"",durationMinutes:null});}
+  }
+}
+let tt;function toast(t){const e=$("#toast");e.textContent=t;e.style.display="block";clearTimeout(tt);tt=setTimeout(()=>e.style.display="none",2600)}
+
+/* ---------- session ---------- */
+let me=null,tab="dash",cmpMonth=mkey(new Date());
+try{me=JSON.parse(localStorage.getItem("accme"))}catch(e){}
+const isMgr=()=>me&&me.role==="manager";
+const users=()=>Object.entries(S.users).map(([id,u])=>({id,...u}));
+const emps=()=>users().filter(u=>u.role==="employee");
+const AVATARS=["👩🏻","👩🏼","👩🏽","👩🏾","👨🏻","👨🏼","👨🏽","👨🏾","🐶","🐱","🦊","🐼","🐻","🐨","🦁","🐰","🤖","👾","👻","😎","🥳","🦸","🐲","👽"];
+const avatar=id=>(S.users[id]||{}).avatar||"🙂";
+const isWorkday=date=>{const d=new Date(date+"T12:00:00");const c=S.config||{};return (c.workdays||[1,2,3,4,5,6]).includes(d.getDay())&&!(c.holidays||[]).includes(date)};
+const tasks=()=>Object.entries(S.tasks).map(([id,t])=>({id,...t}));
+const real=()=>tasks().filter(t=>!t.isTemplate&&!t.deleted);
+const uname=id=>(S.users[id]||{}).name||"Removed";
+const status=t=>t.status==="done"?"done":(t.due&&new Date(t.due)<new Date()?"late":t.status);
+const tag=t=>{const s=status(t);return `<span class="tag ${s==="late"?"late":s==="done"?"done":s==="pending"?"pend":"ns"}">${s==="late"?"Overdue":s==="done"?"Finished":s==="pending"?"Pending":"Not started"}</span>`};
+const onTime=t=>t.status==="done"&&(!t.due||new Date(t.doneAt)<=new Date(t.due));
+
+/* ---------- sheet ---------- */
+function sheet(h){$("#sheetb").innerHTML=h;$("#sheet").style.display="flex"}
+function closeSheet(){$("#sheet").style.display="none"}
+
+/* ---------- auth ---------- */
+function genCode(){const A="ABCDEFGHJKMNPQRSTUVWXYZ23456789",r=crypto.getRandomValues(new Uint8Array(12));let c=[...r].map(x=>A[x%A.length]).join("");return c.match(/.{4}/g).join("-")}
+const normCode=c=>c.toUpperCase().replace(/[^A-Z0-9]/g,"");
+function showCode(code,msg){sheet(`<h2 style="margin-top:0">Your recovery code</h2><p>${msg||"Write this code on paper and keep it safe. It is shown only once."}</p><div class="card" style="font-size:22px;font-weight:700;text-align:center;letter-spacing:1px">${code}</div><button onclick="closeSheet()">I have saved it</button>`)}
+function forgotForm(){sheet(`<h2 style="margin-top:0">Forgot password</h2>
+<div class="warn"><b>Employee?</b> Ask your manager to reset your password in the Team tab.</div>
+<b>Manager recovery</b><br><small>Enter your recovery code (or the owner key), then choose a new username and password.</small>
+<input id="rc" placeholder="Recovery code or owner key" autocapitalize="none"><input id="ru" placeholder="New manager username" autocapitalize="none"><input id="rp" type="password" placeholder="New password (6+ characters)">
+<button onclick="doRecover()">Reset manager login</button>`)}
+async function doRecover(){
+  const raw=$("#rc").value.trim(),u=$("#ru").value.trim().toLowerCase(),p=$("#rp").value;
+  if(!raw||!u||p.length<6)return toast("Fill all fields (password 6+ characters)");
+  await load();
+  const h=await hash(normCode(raw));
+  let m=users().find(x=>x.role==="manager"&&x.rc===h);
+  if(!m&&OWNER_KEY&&raw===OWNER_KEY)m=users().find(x=>x.role==="manager");
+  if(!m)return toast("Code not recognised");
+  if(users().some(x=>x.username===u&&x.id!==m.id))return toast("Username already used by an employee");
+  const code=genCode();
+  const {id,...rest}=m;await put("users/"+id,{...rest,username:u,pw:await hash(p),rc:await hash(normCode(code))});
+  me={id,role:"manager"};tab="dash";localStorage.setItem("accme",JSON.stringify(me));render();
+  showCode(code,"Manager login reset. Here is your NEW recovery code. The old one no longer works.");
+}
+async function newCode(){if(!confirm("Make a new recovery code? The old one will stop working."))return;const code=genCode(),m=S.users[me.id];await put("users/"+me.id,{...m,rc:await hash(normCode(code))});showCode(code)}
+async function doSetup(){
+  const n=$("#sn").value.trim(),u=$("#su").value.trim().toLowerCase(),p=$("#sp").value;
+  if(!n||!u||p.length<6)return toast("Enter name, username and a password of 6+ characters");
+  const id=uid(),code=genCode();await put("users/"+id,{name:n,username:u,pw:await hash(p),role:"manager",avatar:"👩🏼",rc:await hash(normCode(code))});
+  me={id,role:"manager"};localStorage.setItem("accme",JSON.stringify(me));render();showCode(code);
+}
+async function doLogin(){
+  const u=$("#lu").value.trim().toLowerCase(),p=await hash($("#lp").value);
+  await load();const f=users().find(x=>x.username===u&&x.pw===p);
+  if(!f)return toast("Wrong username or password");
+  me={id:f.id,role:f.role};tab=f.role==="manager"?"dash":"home";localStorage.setItem("accme",JSON.stringify(me));render();
+}
+function logout(){me=null;localStorage.removeItem("accme");render()}
+
+/* ---------- actions ---------- */
+async function checkIn(){const k=dkey(new Date())+"_"+me.id;await put("att/"+k,{uid:me.id,date:dkey(new Date()),in:new Date().toISOString(),out:""});toast("Checked in");render()}
+async function checkOut(){const k=dkey(new Date())+"_"+me.id;const a=S.att[k];await put("att/"+k,{...a,out:new Date().toISOString()});toast("Checked out");render()}
+function taskForm(t){
+  t=t||{};const mgr=isMgr(),isTemplate=!!t.isTemplate,canEdit=!t.id||mgr||t.uid===me.id;
+  if(!canEdit)return toast("You can edit only your own work");
+  sheet(`<h2 style="margin-top:0">${t.id?"Edit work":"New work"}</h2>
+  <input id="tt" placeholder="Task name (e.g. Bank reconciliation)" value="${esc(t.title)}">
+  <select id="ty"><option value="special" ${t.type!=="daily"?"selected":""}>Special / one-time task</option><option value="daily" ${t.type==="daily"?"selected":""}>Daily work (one day only)</option></select>
+  ${mgr?`<select id="tu">${emps().map(e=>`<option value="${e.id}" ${t.uid===e.id?"selected":""}>${esc(e.name)}</option>`).join("")}</select>`:""}
+  <small>Time limit (deadline, optional)</small><input id="td" type="datetime-local" value="${t.due?tolocal(t.due):""}">
+  <select id="ts"><option value="notstarted" ${t.status==="notstarted"||!t.status?"selected":""}>Not started</option><option value="pending" ${t.status==="pending"?"selected":""}>Pending</option><option value="done" ${t.status==="done"?"selected":""}>Finished</option></select>
+  <textarea id="tn" rows="2" placeholder="Notes (optional)">${esc(t.note)}</textarea>
+  <button onclick="saveTask('${t.id||""}','')">Save work</button>
+  ${t.id?`<button class="red" onclick="delTask('${t.id}')">Delete</button>`:""}`)
+}
+async function saveTask(id,mode){
+  const title=$("#tt").value.trim();if(!title)return toast("Enter a task name");
+  const old=S.tasks[id]||{},st=$("#ts").value,rec=false,uidValue=isMgr()?$("#tu").value:me.id;
+  if(id&&old.uid!==me.id&&!isMgr())return toast("You can edit only your own work");
+  if(!uidValue)return toast("Add an employee first");
+  if(rec){
+    const tid=(mode==="template"?id:uid());
+    await put("tasks/"+tid,{title,type:"daily",uid:uidValue,note:$("#tn").value,recurring:true,isTemplate:true,active:true,created:old.created||new Date().toISOString()});
+  }else{
+    const tid=id||uid();
+    await put("tasks/"+tid,{...old,title,type:$("#ty").value,uid:uidValue,due:$("#td").value?new Date($("#td").value).toISOString():"",status:st,note:$("#tn").value,created:old.created||new Date().toISOString(),doneAt:st==="done"?(old.doneAt||new Date().toISOString()):"",isTemplate:false});
+  }
+  await ensureRecurring();closeSheet();render();
+}
+function dailyForm(t){
+  t=t||{};const mgr=isMgr();
+  if(t.id&&!mgr&&t.uid!==me.id)return toast("You can edit only your own work");
+  sheet(`<h2 style="margin-top:0">${t.id?"Edit daily work":"Add daily work"}</h2>
+  <small>Add it once. It appears automatically on every company working day, so nobody types it again.</small>
+  <input id="dn" placeholder="Work name (e.g. Bank reconciliation)" value="${esc(t.title)}">
+  ${mgr?`<select id="du">${emps().map(e=>`<option value="${e.id}" ${t.uid===e.id?"selected":""}>${esc(e.name)}</option>`).join("")}</select>`:""}
+  <small>Finish by (optional, same time every day)</small><input id="dt" type="time" value="${t.dueTime||""}">
+  <textarea id="dm" rows="2" placeholder="Notes (optional)">${esc(t.note)}</textarea>
+  <button onclick="saveDaily('${t.id||""}')">Save daily work</button>
+  ${t.id?`<button class="red" onclick="stopDaily('${t.id}')">Stop repeating this work</button>`:""}`)
+}
+async function saveDaily(id){
+  const title=$("#dn").value.trim();if(!title)return toast("Enter the work name");
+  const old=S.tasks[id]||{},u=isMgr()?$("#du").value:me.id;if(!u)return toast("Add an employee first");
+  const tid=id||uid();
+  await put("tasks/"+tid,{...old,title,type:"daily",uid:u,note:$("#dm").value,dueTime:$("#dt").value||"",recurring:true,isTemplate:true,active:true,created:old.created||new Date().toISOString()});
+  await ensureRecurring();closeSheet();render();toast("Saved. It will repeat every working day");
+}
+async function stopDaily(id){
+  const today=dkey(new Date()),map={},undo={};
+  map["tasks/"+id]=null;undo["tasks/"+id]=S.tasks[id];
+  tasks().filter(x=>x.templateId===id&&x.workDate===today&&x.status==="notstarted"&&!x.startAt).forEach(x=>{map["tasks/"+x.id]=null;undo["tasks/"+x.id]=S.tasks[x.id]});
+  closeSheet();if(!(await patch(map)))return render();render();showUndo("Daily work stopped",undo);
+}
+async function setStatus(id,st){const t=S.tasks[id];if(!t||(!isMgr()&&t.uid!==me.id))return toast("You can update only your own work");await put("tasks/"+id,{...t,status:st,doneAt:st==="done"?new Date().toISOString():""});render()}
+async function startWork(id){const t=S.tasks[id];if(!t||(!isMgr()&&t.uid!==me.id))return toast("You can start only your own work");if(t.startAt&&!t.finishAt)return toast("Timer is already running");await put("tasks/"+id,{...t,startAt:new Date().toISOString(),finishAt:"",durationMinutes:null,status:"pending"});render()}
+async function finishWork(id){const t=S.tasks[id];if(!t||(!isMgr()&&t.uid!==me.id))return toast("You can finish only your own work");if(!t.startAt)return toast("Press Start before finishing");const end=new Date(),mins=Math.max(1,Math.round((end-new Date(t.startAt))/60000));await put("tasks/"+id,{...t,finishAt:end.toISOString(),durationMinutes:mins,status:"done",doneAt:end.toISOString()});render()}
+/* ---------- smart delete: instant, bulk, with UNDO ---------- */
+let selMode=false,sel=new Set(),undoBuf=null;
+async function patch(map){
+  const old={};
+  const setAt=(path,val)=>{const p=path.split("/");let o=S;for(let i=0;i<p.length-1;i++)o=o[p[i]]=o[p[i]]||{};if(val==null)delete o[p.at(-1)];else o[p.at(-1)]=val};
+  const getAt=path=>{let o=S;for(const k of path.split("/")){if(o==null)return undefined;o=o[k]}return o};
+  for(const k in map){old[k]=getAt(k);setAt(k,map[k])}
+  if(DB_URL){
+    const g={};for(const k in map){const i=k.indexOf("/"),c=k.slice(0,i);(g[c]=g[c]||{})[k.slice(i+1)]=map[k]}
+    try{const rs=await Promise.all(Object.entries(g).map(([c,b])=>fetch(DB_URL+"/"+c+".json",{method:"PATCH",body:JSON.stringify(b)})));if(rs.some(r=>!r.ok))throw 0}
+    catch(e){for(const k in old)setAt(k,old[k]);toast("Could not save – check internet / database rules");return false}
+  }else localStorage.setItem("accdb",JSON.stringify(S));
+  return true;
+}
+function showUndo(msg,undo){
+  undoBuf=undo;const e=$("#toast");e.innerHTML=esc(msg)+' <b onclick="undoDel()" style="margin-left:12px;text-decoration:underline;cursor:pointer;padding:6px">UNDO</b>';e.style.display="block";
+  clearTimeout(tt);tt=setTimeout(()=>{e.style.display="none";undoBuf=null},7000);
+}
+async function undoDel(){if(!undoBuf)return;const b=undoBuf;undoBuf=null;$("#toast").style.display="none";if(await patch(b))toast("Restored");render()}
+async function removeTasks(ids){
+  ids=ids.filter(id=>{const t=S.tasks[id];return t&&(isMgr()||t.uid===me.id)});
+  if(!ids.length)return toast("Nothing to delete");
+  const map={},undo={};
+  ids.forEach(id=>{const t=S.tasks[id];undo["tasks/"+id]=t;map["tasks/"+id]=t.templateId?{...t,deleted:true}:null});
+  closeSheet();sel.clear();selMode=false;
+  if(!(await patch(map)))return render();
+  render();showUndo(ids.length+(ids.length>1?" tasks":" task")+" deleted",undo);
+}
+const delTask=id=>removeTasks([id]);
+const myList=()=>real().filter(t=>isMgr()||t.uid===me.id).sort((a,b)=>(a.status==="done")-(b.status==="done")||new Date(a.due||"2100")-new Date(b.due||"2100"));
+function toggleSel(){selMode=!selMode;sel.clear();render()}
+function togSel(id,on){on?sel.add(id):sel.delete(id);const b=$("#delsel");if(b)b.textContent="Delete ("+sel.size+")"}
+function selAll(){const v=myList().slice(0,40).map(t=>t.id);if(sel.size===v.length)sel.clear();else v.forEach(i=>sel.add(i));render()}
+function delSel(){if(!sel.size)return toast("Tick the tasks to delete");removeTasks([...sel])}
+function clearDone(){const ids=myList().filter(t=>t.status==="done").map(t=>t.id);if(!ids.length)return toast("No finished tasks");removeTasks(ids)}
+function empForm(){sheet(`<h2 style="margin-top:0">Add employee</h2><input id="en" placeholder="Full name"><input id="eu" placeholder="Username" autocapitalize="none"><input id="ep" type="password" placeholder="Password (6+ characters)"><label>Choose avatar</label><select id="ea">${AVATARS.map(a=>`<option>${a}</option>`).join("")}</select><button onclick="saveEmp()">Create account</button>`)}
+async function saveEmp(){
+  const n=$("#en").value.trim(),u=$("#eu").value.trim().toLowerCase(),p=$("#ep").value;
+  if(!n||!u||p.length<6)return toast("Fill all fields (password 6+ characters)");
+  if(users().some(x=>x.username===u))return toast("Username already used");
+  await put("users/"+uid(),{name:n,username:u,pw:await hash(p),role:"employee",avatar:$("#ea").value});closeSheet();render();
+}
+function profileForm(){sheet(`<h2 style="margin-top:0">Choose your avatar</h2><select id="pa">${AVATARS.map(a=>`<option ${avatar(me.id)===a?"selected":""}>${a}</option>`).join("")}</select><button onclick="saveAvatar()">Save avatar</button>`)}
+async function saveAvatar(){await put("users/"+me.id,{...S.users[me.id],avatar:$("#pa").value});closeSheet();render()}
+function workSettings(){const w=S.config?.workdays||[1,2,3,4,5,6],h=(S.config?.holidays||[]).join(",");sheet(`<h2 style="margin-top:0">Company working days</h2><small>Select weekly working days. Sunday is off by default.</small><div>${[[1,"Monday"],[2,"Tuesday"],[3,"Wednesday"],[4,"Thursday"],[5,"Friday"],[6,"Saturday"],[0,"Sunday"]].map(([n,l])=>`<label style="display:block"><input type="checkbox" class="wd" value="${n}" style="width:auto" ${w.includes(n)?"checked":""}> ${l}</label>`).join("")}</div><label>Company holidays (YYYY-MM-DD, comma separated)</label><textarea id="hol" rows="3">${esc(h)}</textarea><button onclick="saveWorkSettings()">Save working days</button>`)}
+async function saveWorkSettings(){const workdays=[...document.querySelectorAll(".wd:checked")].map(x=>Number(x.value));const holidays=$("#hol").value.split(",").map(x=>x.trim()).filter(Boolean);await put("config",{workdays,holidays});await ensureRecurring();closeSheet();render()}
+async function resetPw(id){const p=prompt("New password for "+uname(id)+" (6+ characters)");if(p&&p.length>=6){await put("users/"+id,{...S.users[id],pw:await hash(p)});toast("Password changed")}}
+function delEmp(id){if(!isMgr())return;sheet(`<h2 style="margin-top:0">Remove ${esc(uname(id))}?</h2><small>Their login stops working. You can undo right after.</small><button class="red" onclick="doDelEmp('${id}',false)">Remove – keep past work in reports</button><button class="red" onclick="doDelEmp('${id}',true)">Remove and delete all their work</button><button class="sec" onclick="closeSheet()">Cancel</button>`)}
+async function doDelEmp(id,all){
+  if(!isMgr()||!S.users[id])return;
+  const map={},undo={};map["users/"+id]=null;undo["users/"+id]=S.users[id];
+  if(all){tasks().filter(t=>t.uid===id).forEach(t=>{map["tasks/"+t.id]=null;undo["tasks/"+t.id]=S.tasks[t.id]});Object.entries(S.att).filter(([k,a])=>a.uid===id).forEach(([k,a])=>{map["att/"+k]=null;undo["att/"+k]=a})}
+  else tasks().filter(t=>t.uid===id&&t.isTemplate).forEach(t=>{map["tasks/"+t.id]=null;undo["tasks/"+t.id]=S.tasks[t.id]});
+  const nm=uname(id);closeSheet();if(!(await patch(map)))return render();render();showUndo(nm+" removed",undo);
+}
+function setTab(t){tab=t;render()}
+function setMonth(v){cmpMonth=v;render()}
+
+/* ---------- stats ---------- */
+function stat(list){const s={n:list.length,done:0,pend:0,ns:0,late:0,ot:0};list.forEach(t=>{const x=status(t);if(x==="done"){s.done++;if(onTime(t))s.ot++}else if(x==="late")s.late++;else if(x==="pending")s.pend++;else s.ns++});s.rate=s.n?Math.round(s.done/s.n*100):0;s.otr=s.done?Math.round(s.ot/s.done*100):0;return s}
+const stackBar=s=>s.n?`<div class="bar"><i style="width:${s.done/s.n*100}%;background:var(--g)"></i><i style="width:${s.pend/s.n*100}%;background:var(--a)"></i><i style="width:${s.ns/s.n*100}%;background:#9aa8a2"></i><i style="width:${s.late/s.n*100}%;background:var(--r)"></i></div>`:`<div class="bar"></div>`;
+const prevM=k=>{const d=new Date(k+"-01");d.setMonth(d.getMonth()-1);return mkey(d)};
+const inM=(list,k)=>list.filter(t=>mkey(t.created)===k);
+const attDays=(u,k)=>Object.values(S.att).filter(a=>a.uid===u&&a.date.startsWith(k)).length;
+const workDaysIn=k=>{const n=new Date(+k.slice(0,4),+k.slice(5),0).getDate(),lim=k===mkey(new Date())?new Date().getDate():n;let c=0;for(let d=1;d<=lim;d++)if(isWorkday(k+"-"+pad(d)))c++;return c};
+const delta=(a,b,suf="")=>{const d=a-b;return `<span class="${d>=0?"up":"dn"}">${d>=0?"▲":"▼"} ${Math.abs(d)}${suf}</span>`};
+
+/* ---------- views ---------- */
+function taskCard(t,showEmp){
+  const chk=selMode&&tab==="tasks"?`<input type="checkbox" style="width:22px;height:22px;margin:0" ${sel.has(t.id)?"checked":""} onchange="togSel('${t.id}',this.checked)">`:"";
+  return `<div class="card"><div class="row"><label style="display:flex;gap:8px;align-items:center">${chk}<b>${esc(t.title)}</b></label>${tag(t)}</div>
+  <small>${showEmp?esc(uname(t.uid))+" · ":""}${t.type==="special"?"Special":"Daily"} · Limit: ${fmt(t.due)}</small>${t.note?`<div class="mut">${esc(t.note)}</div>`:""}
+  ${t.durationMinutes?`<small>Time taken: <b>${t.durationMinutes} min</b> · ${t.finishAt?"Finished "+tm(t.finishAt):""}</small>`:""}
+  <div class="row" style="margin-top:8px;flex-wrap:wrap;justify-content:flex-start">
+  ${!t.finishAt?`${!t.startAt?`<button class="sm" onclick="startWork('${t.id}')">Start</button>`:"<span class='tag pend'>Timer running</span>"}<button class="sm" onclick="finishWork('${t.id}')">Finish</button>`:""}
+  ${t.status!=="pending"?`<button class="sm sec" onclick="setStatus('${t.id}','pending')">Pending</button>`:""}
+  ${t.status==="done"?`<button class="sm sec" onclick="setStatus('${t.id}','notstarted')">Reopen</button>`:""}
+  <button class="sm sec" onclick='taskForm(S.tasks["${t.id}"]&&{...S.tasks["${t.id}"],id:"${t.id}"})'>Edit</button>
+  <button class="sm red" onclick="delTask('${t.id}')">🗑 Delete</button></div></div>`;
+}
+function vDash(){
+  const all=real(),s=stat(all),today=dkey(new Date()),pres=Object.values(S.att).filter(a=>a.date===today).length,E=emps();
+  const months=[];let m=mkey(new Date());for(let i=0;i<6;i++){months.unshift(m);m=prevM(m)}
+  const mx=Math.max(1,...months.map(k=>inM(all,k).length));
+  return `<div class="hero"><small style="color:#a9bdb5">Team completion</small><br><b>${s.rate}%</b> <span style="color:#a9bdb5">${s.done} of ${s.n} tasks finished</span><div style="margin-top:10px">${stackBar(s)}</div>
+  <small style="color:#a9bdb5">Green finished · Amber pending · Grey not started · Red overdue</small></div>
+  <div class="grid"><div class="card kpi"><small>Overdue</small><b style="color:var(--r)">${s.late}</b></div><div class="card kpi"><small>Present today</small><b>${pres}/${E.length}</b></div>
+  <div class="card kpi"><small>Pending</small><b style="color:var(--a)">${s.pend}</b></div><div class="card kpi"><small>Finished on time</small><b>${s.otr}%</b></div></div>
+  <button class="sec" onclick="workSettings()">Company working days & holidays</button><h2>Employees compared</h2><div class="card">${E.length?E.map(e=>{const x=stat(all.filter(t=>t.uid===e.id));return `<div style="margin-bottom:10px"><div class="row"><b>${avatar(e.id)} ${esc(e.name)}</b><small>${x.rate}% · ${x.late} overdue</small></div>${stackBar(x)}</div>`}).join(""):"<small>Add employees in the Team tab.</small>"}</div>
+  <h2>Last 6 months</h2><div class="card"><div class="cols">${months.map(k=>{const l=inM(all,k),d=l.filter(t=>t.status==="done").length;return `<div><span><i style="height:${l.length/mx*100}%;background:#9aa8a2"></i><i style="height:${d/mx*100}%;background:var(--g)"></i></span>${mname(k).slice(0,3)}</div>`}).join("")}</div><small>Grey = tasks given · Green = finished</small></div>`;
+}
+function vTasks(){
+  const list=myList().slice(0,40);
+  const bar=selMode?`<div class="row" style="gap:6px;margin-bottom:8px"><button class="sm sec" onclick="selAll()">All</button><button id="delsel" class="sm red" onclick="delSel()">Delete (${sel.size})</button><button class="sm sec" onclick="toggleSel()">Cancel</button></div>`:`<div class="row" style="gap:6px;justify-content:flex-start;margin-bottom:8px"><button class="sm sec" onclick="toggleSel()">☑ Select</button><button class="sm sec" onclick="clearDone()">🧹 Clear finished</button></div>`;
+  const templates=tasks().filter(t=>t.isTemplate&&(isMgr()||t.uid===me.id));
+  return `<button onclick="dailyForm()">+ Daily work (repeats every day)</button><button class="sec" onclick="taskForm()">+ Special / one-time task</button><h2>Recurring daily work</h2>${templates.map(t=>`<div class="card"><div class="row"><b>${esc(t.title)}</b><span class="tag done">Recurring</span></div><small>${esc(uname(t.uid))} · Repeats every working day${t.dueTime?" · finish by "+t.dueTime:""}</small><br><button class="sm sec" style="margin-top:6px" onclick='dailyForm({...S.tasks["${t.id}"],id:"${t.id}"})'>Edit / stop</button></div>`).join("")||"<div class='card mut'>No recurring work set up yet.</div>"}<h2>Open tasks first (latest 40)</h2>${bar}${list.map(t=>taskCard(t,isMgr())).join("")||"<div class='card mut'>No tasks yet. Tap the green button to add one.</div>"}`;
+}
+function vTeam(){
+  return `<button onclick="empForm()">+ Add employee</button>${emps().map(e=>`<div class="card"><div class="row"><div><b>${avatar(e.id)} ${esc(e.name)}</b><br><small>Username: ${esc(e.username)}</small></div><div><button class="sm sec" onclick="resetPw('${e.id}')">Password</button> <button class="sm red" onclick="delEmp('${e.id}')">Remove</button></div></div></div>`).join("")||"<div class='card mut'>No employees yet.</div>"}
+  <div class="card"><b>Manager account</b><br><small>${esc(me&&uname(me.id))}</small><button class="sec" onclick="resetPw('${me.id}')">Change my password</button><button class="sec" onclick="newCode()">Make a new recovery code</button></div>`;
+}
+function vAtt(){
+  const k=cmpMonth,today=dkey(new Date()),wd=workDaysIn(k);
+  return `<h2 style="margin-top:4px">Today</h2><div class="card"><table><tr><th>Employee</th><th>In</th><th>Out</th></tr>${emps().map(e=>{const a=S.att[today+"_"+e.id];return `<tr><td>${esc(e.name)}</td><td>${a?tm(a.in):"<span class='dn'>Absent</span>"}</td><td>${a?tm(a.out):"–"}</td></tr>`}).join("")}</table></div>
+  <h2>Month summary</h2><input type="month" value="${k}" onchange="setMonth(this.value)"><div class="card"><table><tr><th>Employee</th><th>Present</th><th>Absent*</th></tr>${emps().map(e=>{const p=attDays(e.id,k);return `<tr><td>${esc(e.name)}</td><td>${p}</td><td>${Math.max(0,wd-p)}</td></tr>`}).join("")}</table><small>*Counts company working days only (holidays and weekly offs excluded). Working days so far: ${wd}.</small></div>`;
+}
+function vCmp(){
+  const k=cmpMonth,p=prevM(k),all=real();
+  const titles={};all.forEach(t=>{const n=t.title.trim().toLowerCase();(titles[n]=titles[n]||{name:t.title,m:{}});const x=titles[n].m[mkey(t.created)]=titles[n].m[mkey(t.created)]||{n:0,d:0};x.n++;if(t.status==="done")x.d++});
+  const ms=[k,p,prevM(p)];
+  return `<h2 style="margin-top:4px">Month</h2><input type="month" value="${k}" onchange="setMonth(this.value)">
+  <h2>Employee vs employee</h2><div class="card" style="overflow:auto"><table><tr><th>Name</th><th>Done</th><th>vs ${mname(p)}</th><th>On time</th><th>Days in</th></tr>
+  ${emps().map(e=>{const a=stat(inM(all,k).filter(t=>t.uid===e.id)),b=stat(inM(all,p).filter(t=>t.uid===e.id));return `<tr><td>${esc(e.name)}</td><td>${a.done}/${a.n}</td><td>${delta(a.done,b.done)}</td><td>${a.otr}%</td><td>${attDays(e.id,k)} ${delta(attDays(e.id,k),attDays(e.id,p))}</td></tr>`}).join("")}</table></div>
+  <h2>Same task, month by month</h2><div class="card" style="overflow:auto"><table><tr><th>Task</th>${ms.map(m=>`<th>${mname(m)}</th>`).join("")}</tr>
+  ${Object.values(titles).map(t=>`<tr><td>${esc(t.name)}</td>${ms.map(m=>`<td>${t.m[m]?t.m[m].d+"/"+t.m[m].n:"–"}</td>`).join("")}</tr>`).join("")||"<tr><td colspan=4 class=mut>No data yet</td></tr>"}</table><small>Finished / given. Use the same task name each month to compare.</small></div>
+  <h2>Daily work time comparison</h2><div class="card" style="overflow:auto"><table><tr><th>Employee</th><th>Work</th><th>Latest</th><th>Previous</th><th>Change</th></tr>
+  ${emps().map(e=>{const done=all.filter(t=>t.uid===e.id&&t.durationMinutes!=null).sort((a,b)=>new Date(b.finishAt)-new Date(a.finishAt));const names=[...new Set(done.map(t=>t.title))];return names.map(n=>{const a=done.filter(t=>t.title===n).slice(0,2);if(!a.length)return "";const d=a.length>1?a[0].durationMinutes-a[1].durationMinutes:null;return `<tr><td>${esc(e.name)}</td><td>${esc(n)}</td><td>${a[0].durationMinutes}m</td><td>${a[1]?a[1].durationMinutes+"m":"–"}</td><td>${d===null?"–":d>0?`<span class="dn">${d}m slower</span>`:d<0?`<span class="up">${Math.abs(d)}m faster</span>`:"Same"}</td></tr>`}).join("")}).join("")||"<tr><td colspan=5>No timed work recorded yet.</td></tr>"}</table><small>Uses each employee's two most recent completed records for the same task. Review quality and accuracy alongside speed.</small></div>`;
+}
+function vHome(){
+  const today=dkey(new Date()),a=S.att[today+"_"+me.id],mine=real().filter(t=>t.uid===me.id),s=stat(mine),m=mkey(new Date()),sm=stat(inM(mine,m)),sp=stat(inM(mine,prevM(m)));
+  const todo=mine.filter(t=>t.status!=="done"&&(t.workDate===today||t.type==="special")).sort((x,y)=>new Date(x.due||"2100")-new Date(y.due||"2100"));
+  return `<div class="hero"><small style="color:#a9bdb5">${new Date().toLocaleDateString("en",{weekday:"long",day:"numeric",month:"long"})}</small><br><b style="font-size:22px">${a?(a.out?"Day complete":"Checked in "+tm(a.in)):"Not checked in"}</b>
+  ${!a?`<button onclick="checkIn()" style="margin-top:10px">Check in</button>`:!a.out?`<button class="sec" onclick="checkOut()" style="margin-top:10px">Check out</button>`:`<div class="mut" style="color:#a9bdb5">Out at ${tm(a.out)}</div>`}</div>
+  <div class="grid"><div class="card kpi"><small>Finished this month</small><b>${sm.done}/${sm.n}</b>${delta(sm.done,sp.done)} <small>vs last month</small></div><div class="card kpi"><small>Overdue now</small><b style="color:var(--r)">${s.late}</b></div></div>
+  <div class="card"><small>My progress</small>${stackBar(s)}<small>${s.rate}% finished · ${s.otr}% on time · ${attDays(me.id,m)} days present this month</small></div>
+  <h2>To do now</h2>${todo.map(t=>taskCard(t,false)).join("")||"<div class='card mut'>Nothing pending. 🎉</div>"}`;
+}
+const MT=[["dash","Dashboard"],["tasks","Tasks"],["att","Attendance"],["cmp","Compare"],["team","Team"]],ET=[["home","Home"],["tasks","My tasks"]];
+
+function render(){
+  const A=$("#app");
+  const banner=DB_URL?"":`<div class="warn">Demo mode – data stays on this phone. Add a database link in the file to share between phones.</div>`;
+  if(!Object.values(S.users).some(u=>u.role==="manager")){
+    A.innerHTML=`<header><h1>Accounts Desk</h1></header>${banner}<div class="card"><b>First-time setup: create the manager account</b><input id="sn" placeholder="Manager name"><input id="su" placeholder="Username" autocapitalize="none"><input id="sp" type="password" placeholder="Password (6+ characters)"><button onclick="doSetup()">Create manager account</button></div>`;return}
+  if(!me||!S.users[me.id]){A.innerHTML=`<header><h1>Accounts Desk</h1></header><div class="card"><input id="lu" placeholder="Username" autocapitalize="none"><input id="lp" type="password" placeholder="Password"><button onclick="doLogin()">Log in</button><button class="sec" onclick="forgotForm()">Forgot password?</button></div>`;return}
+  const T=isMgr()?MT:ET;if(!T.some(x=>x[0]===tab))tab=T[0][0];
+  const V={dash:vDash,tasks:vTasks,att:vAtt,cmp:vCmp,team:vTeam,home:vHome}[tab]();
+  A.innerHTML=`<header><div><h1>${T.find(x=>x[0]===tab)[1]}</h1><small>${avatar(me.id)} ${esc(uname(me.id))} · ${isMgr()?"Manager":"Employee"}</small></div><div><button class="sm sec" onclick="profileForm()">Avatar</button> <button class="sm sec" onclick="logout()">Log out</button></div></header>${banner}${V}
+  <nav><div>${T.map(x=>`<a class="${tab===x[0]?"on":""}" onclick="setTab('${x[0]}')">${x[1]}</a>`).join("")}</div></nav>`;
+}
+load().then(async()=>{await ensureRecurring();render()});
+setInterval(async()=>{if(DB_URL&&me&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)&&$("#sheet").style.display!=="flex"){await load();await ensureRecurring();render()}},15000);
+</script></body></html>
